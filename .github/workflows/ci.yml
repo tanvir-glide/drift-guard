@@ -2,9 +2,13 @@ name: CI
 
 on:
     push:
-        branches: [main]
+        branches: [main, dev]
+        tags: ['v*']
     pull_request:
-        branches: [main]
+        branches: [main, dev]
+
+permissions:
+    contents: read
 
 jobs:
     build-and-test:
@@ -37,3 +41,44 @@ jobs:
 
             - name: Build Binary
               run: go build -v -o driftguard ./cmd/driftguard
+
+    release:
+        name: Release
+        # Only version tags release. build-and-test runs first on the same
+        # tag, so gofmt, vet and the race-enabled suite must pass before
+        # anything is published
+        if: startsWith(github.ref, 'refs/tags/v')
+        needs: build-and-test
+        runs-on: ubuntu-latest
+
+        permissions:
+            contents: write
+
+        steps:
+            - name: Checkout Code
+              uses: actions/checkout@v4
+
+            - name: Set up Go
+              uses: actions/setup-go@v5
+              with:
+                  go-version-file: './go.mod'
+
+            - name: Cross-Compile Binaries
+              run: |
+                  mkdir dist
+                  GOOS=linux GOARCH=amd64 go build -ldflags "-s -w" -o dist/driftguard-linux-amd64 ./cmd/driftguard
+                  GOOS=linux GOARCH=arm64 go build -ldflags "-s -w" -o dist/driftguard-linux-arm64 ./cmd/driftguard
+
+            - name: Create GitHub Release
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                  tag="${GITHUB_REF#refs/tags/}"
+                  # A hyphen in the tag (e.g. v0.4.0-m4) marks a prerelease
+                  extra=""
+                  if [[ "$tag" == *-* ]]; then
+                    extra="--prerelease"
+                  fi
+                  gh release create "$tag" dist/* \
+                    --title "DriftGuard $tag" \
+                    --generate-notes $extra
