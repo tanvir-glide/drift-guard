@@ -5,11 +5,16 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/tanvir-glide/driftguard/internal/audit"
+	"github.com/tanvir-glide/driftguard/internal/config"
 )
 
 // syncBuffer lets the test read logs while the worker writes them
@@ -117,7 +122,7 @@ func TestReconciler_Reports(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			logger, buf := newTestLogger()
-			rec := NewReconciler(logger, nil, []Resource{tt.res})
+			rec := NewReconciler(logger, []Resource{tt.res}, Options{})
 			startReconciler(t, rec)
 
 			rec.Enqueue("r")
@@ -131,7 +136,7 @@ func TestReconciler_EnqueueAllChecksEveryResource(t *testing.T) {
 	a := &counting{fakeResource: fakeResource{id: "a"}}
 	b := &counting{fakeResource: fakeResource{id: "b"}}
 
-	rec := NewReconciler(logger, nil, []Resource{a, b})
+	rec := NewReconciler(logger, []Resource{a, b}, Options{})
 	startReconciler(t, rec)
 
 	rec.EnqueueAll()
@@ -142,7 +147,7 @@ func TestReconciler_NeverChecksResourceConcurrently(t *testing.T) {
 	logger, _ := newTestLogger()
 	c := &counting{fakeResource: fakeResource{id: "c"}}
 
-	rec := NewReconciler(logger, nil, []Resource{c})
+	rec := NewReconciler(logger, []Resource{c}, Options{})
 	startReconciler(t, rec)
 
 	var wg sync.WaitGroup
@@ -171,7 +176,7 @@ func TestReconciler_NeverChecksResourceConcurrently(t *testing.T) {
 func TestReconciler_DeduplicatesWaitingIDs(t *testing.T) {
 	logger, _ := newTestLogger()
 	c := &counting{fakeResource: fakeResource{id: "c"}}
-	rec := NewReconciler(logger, nil, []Resource{c})
+	rec := NewReconciler(logger, []Resource{c}, Options{})
 
 	// worker not started: repeated Enqueue must collapse to one entry
 	for range 50 {
@@ -188,7 +193,7 @@ func TestReconciler_DeduplicatesWaitingIDs(t *testing.T) {
 
 func TestReconciler_UnknownIDIgnored(t *testing.T) {
 	logger, _ := newTestLogger()
-	rec := NewReconciler(logger, nil, []Resource{&fakeResource{id: "a"}})
+	rec := NewReconciler(logger, []Resource{&fakeResource{id: "a"}}, Options{})
 
 	rec.Enqueue("ghost")
 
@@ -199,7 +204,7 @@ func TestReconciler_UnknownIDIgnored(t *testing.T) {
 
 func TestReconciler_StopsOnCancel(t *testing.T) {
 	logger, _ := newTestLogger()
-	rec := NewReconciler(logger, nil, []Resource{&fakeResource{id: "a"}})
+	rec := NewReconciler(logger, []Resource{&fakeResource{id: "a"}}, Options{})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -217,4 +222,95 @@ func TestReconciler_StopsOnCancel(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Run did not return after cancel")
 	}
+}
+
+// waitForReverts waits until the fake's revert count reaches n
+func waitForReverts(t *testing.T, f *testFakeResource, n int) {
+	t.Helper()
+
+	waitFor(t, func() bool { return int(f.reverts.Load()) >= n })
+}
+
+func TestReconciler_Modes(t *testing.T) {
+	drifting := func(id string) *testFakeResource {
+		return &testFakeResource{id: id, typ: "t", drift: true}
+	}
+
+	tests := []struct {
+		name        string
+		mode        string
+		wantReverts int
+		wantLog     string
+	}{
+		{"enforce reverts", config.ModeEnforce, 1, "reverted"},
+		{"alert only reports", config.ModeAlert, 0, "drift detected"},
+		{"dry-run touches nothing", config.ModeDryRun, 0, "would revert"},
+		{"unmapped resources default to alert", "", 0, "drift detected"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logger, buf := newTestLogger()
+			res := drifting("r")
+
+			var modes map[string]string
+			if tt.mode != "" {
+				modes = map[string]string{"r": tt.mode}
+			}
+
+			rec := NewReconciler(logger, []Resource{res}, Options{Modes: modes})
+			startReconciler(t, rec)
+
+			rec.Enqueue("r")
+			waitFor(t, func() bool { return strings.Contains(buf.String(), tt.wantLog) })
+			time.Sleep(50 * time.Millisecond)
+
+			if got := int(res.reverts.Load()); got != tt.wantReverts {
+				t.Errorf("reverts = %d, want %d", got, tt.wantReverts)
+			}
+		})
+	}
+}
+
+func TestReconciler_EnforceAuditsBeforeAndAfterRevert(t *testing.T) {
+	logger, _ := newTestLogger()
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+
+	auditLog, err := audit.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer auditLog.Close()
+
+	res := &testFakeResource{id: "r", typ: "t", drift: true}
+	rec := NewReconciler(logger, []Resource{res}, Options{
+		Modes:    map[string]string{"r": config.ModeEnforce},
+		Safety:   NewSafety(logger, SafetyConfig{}),
+		AuditLog: auditLog,
+	})
+	startReconciler(t, rec)
+
+	rec.Enqueue("r")
+	waitForReverts(t, res, 1)
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, action := range []string{audit.ActionRevertStarted, audit.ActionReverted} {
+		if !strings.Contains(string(data), action) {
+			t.Errorf("audit log missing %q entry:\n%s", action, data)
+		}
+	}
+}
+
+func TestReconciler_PeriodicScanChecksEveryResource(t *testing.T) {
+	logger, _ := newTestLogger()
+	a := &counting{fakeResource: fakeResource{id: "a"}}
+
+	rec := NewReconciler(logger, []Resource{a}, Options{Interval: 10 * time.Millisecond})
+	startReconciler(t, rec)
+
+	waitFor(t, func() bool { return a.calls.Load() >= 3 })
 }

@@ -64,13 +64,6 @@ func TestBuild(t *testing.T) {
 }
 
 func TestReconciler(t *testing.T) {
-	rb := &config.Rulebook{Resources: []config.Resource{
-		{Type: "t", ID: "r1", Path: "/etc/one"},
-		{Type: "t", ID: "r2", Path: "/etc/two"},
-		{Type: "t", ID: "r3", Path: "/etc/one"},
-		{Type: "t", ID: "skipped", Path: "/etc/one"},
-	}}
-
 	newRec := func() (*Reconciler, map[string]*testFakeResource) {
 		fakes := map[string]*testFakeResource{
 			"r1": {id: "r1", typ: "t", drift: true},
@@ -79,7 +72,7 @@ func TestReconciler(t *testing.T) {
 		}
 		rs := []Resource{fakes["r1"], fakes["r2"], fakes["r3"]}
 
-		return NewReconciler(slog.New(slog.NewTextHandler(io.Discard, nil)), rb, rs), fakes
+		return NewReconciler(slog.New(slog.NewTextHandler(io.Discard, nil)), rs, Options{}), fakes
 	}
 
 	waitFor := func(cond func() bool) {
@@ -98,8 +91,8 @@ func TestReconciler(t *testing.T) {
 		want map[string]int
 	}{
 		{"EnqueueAll", func(r *Reconciler) { r.EnqueueAll() }, map[string]int{"r1": 1, "r2": 1, "r3": 1}},
-		{"CheckPath only owners", func(r *Reconciler) { r.CheckPath("/etc/one") }, map[string]int{"r1": 1, "r2": 0, "r3": 1}},
-		{"CheckPath unknown path", func(r *Reconciler) { r.CheckPath("/etc/none") }, map[string]int{"r1": 0, "r2": 0, "r3": 0}},
+		{"Enqueue one", func(r *Reconciler) { r.Enqueue("r1") }, map[string]int{"r1": 1, "r2": 0, "r3": 0}},
+		{"Enqueue unknown id", func(r *Reconciler) { r.Enqueue("ghost") }, map[string]int{"r1": 0, "r2": 0, "r3": 0}},
 	}
 
 	for _, tt := range tests {

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/tanvir-glide/driftguard/internal/config"
 	"github.com/tanvir-glide/driftguard/internal/engine"
@@ -60,11 +59,10 @@ func (s *SSHConfig) Check() (engine.Drift, error) {
 	}
 
 	return engine.Drift{
-		Resource:  s.id,
-		Current:   current,
-		Desired:   desired,
-		Severity:  engine.SeverityHigh,
-		Timestamp: time.Now(),
+		Resource: s.id,
+		Current:  current,
+		Desired:  desired,
+		Severity: engine.SeverityHigh,
 	}, nil
 }
 

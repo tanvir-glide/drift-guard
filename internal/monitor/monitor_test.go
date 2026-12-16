@@ -9,9 +9,9 @@ import (
 )
 
 const (
-	testDebounce = 50 * time.Millisecond
+	testDebounce = 300 * time.Millisecond
 	waitTimeout  = 2 * time.Second
-	quietPeriod  = 400 * time.Millisecond
+	quietPeriod  = 500 * time.Millisecond
 )
 
 func startWatcher(t *testing.T, paths ...string) *Watcher {

@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/tanvir-glide/driftguard/internal/config"
 	"github.com/tanvir-glide/driftguard/internal/engine"
@@ -94,11 +93,10 @@ func (f *Firewall) Check() (engine.Drift, error) {
 	// Current lists the rules absent from the live table; Desired shows
 	// the full baseline Revert is driving toward
 	return engine.Drift{
-		Resource:  f.id,
-		Current:   formatRules(missing),
-		Desired:   formatRules(f.rules),
-		Severity:  engine.SeverityCritical,
-		Timestamp: time.Now(),
+		Resource: f.id,
+		Current:  formatRules(missing),
+		Desired:  formatRules(f.rules),
+		Severity: engine.SeverityCritical,
 	}, nil
 }
 

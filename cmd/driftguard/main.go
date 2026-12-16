@@ -10,13 +10,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tanvir-glide/driftguard/internal/audit"
 	"github.com/tanvir-glide/driftguard/internal/config"
 	"github.com/tanvir-glide/driftguard/internal/engine"
 	"github.com/tanvir-glide/driftguard/internal/monitor"
 	"github.com/tanvir-glide/driftguard/internal/resources"
 )
 
-const version = "0.3.0-m3"
+const version = "0.4.0-m4"
 
 func main() {
 	os.Exit(run())
@@ -26,6 +27,8 @@ func run() int {
 	configPath := flag.String("config", "configs/example.yaml", "path to the rulebook YAML")
 	checkOnly := flag.Bool("check", false, "validate the rulebook and exit")
 	debounce := flag.Duration("debounce", 500*time.Millisecond, "coalesce bursts of file changes within this window")
+	interval := flag.Duration("interval", 5*time.Minute, "periodic full scan of every resource; 0 disables")
+	auditPath := flag.String("audit", "audit.jsonl", "append-only audit log; one JSON object per line")
 	showVersion := flag.Bool("version", false, "print version and exit")
 
 	flag.Parse()
@@ -51,12 +54,30 @@ func run() int {
 		return 0
 	}
 
-	return serve(logger, rb, *debounce)
+	return serve(logger, rb, serveConfig{
+		debounce:  *debounce,
+		interval:  *interval,
+		auditPath: *auditPath,
+	})
 }
 
-func serve(logger *slog.Logger, rb *config.Rulebook, debounce time.Duration) int {
+type serveConfig struct {
+	debounce  time.Duration
+	interval  time.Duration
+	auditPath string
+}
+
+func serve(logger *slog.Logger, rb *config.Rulebook, cfg serveConfig) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	auditLog, err := audit.Open(cfg.auditPath)
+	if err != nil {
+		logger.Error("open audit log", "error", err)
+
+		return 1
+	}
+	defer auditLog.Close()
 
 	registry := engine.NewRegistry(map[string]engine.Factory{
 		config.TypeSSHConfig: resources.NewSSHConfig,
@@ -75,19 +96,34 @@ func serve(logger *slog.Logger, rb *config.Rulebook, debounce time.Duration) int
 		logger.Warn("resource type not implemented yet, skipping", "id", r.ID, "type", r.Type)
 	}
 
-	rec := engine.NewReconciler(logger, rb, built)
+	safety := engine.NewSafety(logger, engine.SafetyConfig{})
+
+	modes := make(map[string]string, len(rb.Resources))
+	for _, r := range rb.Resources {
+		modes[r.ID] = rb.EffectiveMode(r)
+	}
+
+	rec := engine.NewReconciler(logger, built, engine.Options{
+		Modes:    modes,
+		Interval: cfg.interval,
+		Safety:   safety,
+		AuditLog: auditLog,
+	})
+
+	// The daemon routes file events to resources; the reconciler only
+	// knows IDs
+	owners := rb.ResourceIDsByPath()
 	paths := rb.WatchPaths()
 
 	// An empty path list yields an idle watcher, so the event loop
 	// below is the only lifecycle either way
-	w, err := monitor.New(paths, debounce)
+	w, err := monitor.New(paths, cfg.debounce)
 	if err != nil {
 		logger.Error("start monitor", "error", err)
 
 		return 1
 	}
 
-	owners := rb.ResourceIDsByPath()
 	runErr := make(chan error, 1)
 
 	go func() { runErr <- w.Run(ctx) }()
@@ -101,9 +137,24 @@ func serve(logger *slog.Logger, rb *config.Rulebook, debounce time.Duration) int
 	}()
 
 	// Level-triggered: check everything once at startup, then on events
+	// and timer ticks
 	rec.EnqueueAll()
 
-	logger.Info("daemon started", "version", version, "resources", len(built), "watching", paths)
+	for _, r := range rb.Resources {
+		logger.Info("resource armed",
+			"id", r.ID,
+			"type", r.Type,
+			"mode", modes[r.ID],
+		)
+	}
+
+	logger.Info("daemon started",
+		"version", version,
+		"resources", len(built),
+		"watching", paths,
+		"interval", cfg.interval,
+		"audit", cfg.auditPath,
+	)
 
 	for ev := range w.Events() {
 		logger.Warn("change detected",

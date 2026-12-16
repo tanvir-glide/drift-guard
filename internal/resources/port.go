@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/tanvir-glide/driftguard/internal/config"
 	"github.com/tanvir-glide/driftguard/internal/engine"
@@ -61,11 +60,10 @@ func (p *Port) Check() (engine.Drift, error) {
 	}
 
 	return engine.Drift{
-		Resource:  p.id,
-		Current:   stateLabel(listening),
-		Desired:   p.desired,
-		Severity:  engine.SeverityHigh,
-		Timestamp: time.Now(),
+		Resource: p.id,
+		Current:  stateLabel(listening),
+		Desired:  p.desired,
+		Severity: engine.SeverityHigh,
 	}, nil
 }
 

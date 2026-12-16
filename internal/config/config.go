@@ -16,8 +16,12 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// SupportedVersion is the only rulebook schema version understood so far
-const SupportedVersion = "1.0"
+// Supported rulebook schema versions. "1.1" adds modes; "1.0" rulebooks
+// keep working with every resource in the default mode (alert)
+const (
+	SupportedVersion   = "1.0"
+	SupportedVersion11 = "1.1"
+)
 
 // Resource types supported by the rulebook
 const (
@@ -26,6 +30,19 @@ const (
 	TypeFirewall  = "firewall"
 )
 
+// Modes control what happens on drift. Validation lives here; the engine
+// decides what each mode does
+const (
+	ModeDryRun  = "dry-run"
+	ModeAlert   = "alert"
+	ModeEnforce = "enforce"
+)
+
+// DefaultMode is the effective mode when neither the rulebook defaults nor
+// the resource specify one. It is deliberately the safe choice: a new
+// rulebook can never change a system until the operator opts in to enforce
+const DefaultMode = ModeAlert
+
 // sshParameter matches a plain sshd keyword, anything else could smuggle
 // extra lines or directives into sshd_config
 var sshParameter = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*$`)
@@ -33,7 +50,13 @@ var sshParameter = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*$`)
 // Rulebook is the top-level document describing the desired baseline
 type Rulebook struct {
 	Version   string     `yaml:"version"`
+	Defaults  Defaults   `yaml:"defaults,omitempty"`
 	Resources []Resource `yaml:"resources"`
+}
+
+// Defaults holds rulebook-wide values that per-resource fields can override
+type Defaults struct {
+	Mode string `yaml:"mode,omitempty"`
 }
 
 // Resource is a single baseline entry
@@ -41,6 +64,7 @@ type Rulebook struct {
 type Resource struct {
 	Type string `yaml:"type"`
 	ID   string `yaml:"id"`
+	Mode string `yaml:"mode,omitempty"`
 
 	// ssh_config
 	Path   string     `yaml:"path,omitempty"`
@@ -117,8 +141,29 @@ func Parse(data []byte) (*Rulebook, error) {
 func (rb *Rulebook) Validate() error {
 	var errs []error
 
-	if rb.Version != SupportedVersion {
-		errs = append(errs, fmt.Errorf("unsupported version %q (want %q)", rb.Version, SupportedVersion))
+	switch rb.Version {
+	case SupportedVersion, SupportedVersion11:
+	default:
+		errs = append(errs, fmt.Errorf("unsupported version %q (want %q or %q)",
+			rb.Version, SupportedVersion, SupportedVersion11))
+	}
+
+	// Modes are a 1.1 feature. Rejecting them in a 1.0 document keeps a
+	// version bump from happening silently
+	if rb.Version == SupportedVersion {
+		if rb.Defaults.Mode != "" {
+			errs = append(errs, errors.New(`defaults.mode requires version "1.1"`))
+		}
+
+		for i, r := range rb.Resources {
+			if r.Mode != "" {
+				errs = append(errs, fmt.Errorf("resources[%d] (%s): mode requires version %q", i, r.label(), SupportedVersion11))
+			}
+		}
+	}
+
+	if err := validateMode("defaults.mode", rb.Defaults.Mode); err != nil {
+		errs = append(errs, err)
 	}
 
 	if len(rb.Resources) == 0 {
@@ -136,12 +181,38 @@ func (rb *Rulebook) Validate() error {
 			seen[r.ID] = struct{}{}
 		}
 
+		if err := validateMode("mode", r.Mode); err != nil {
+			errs = append(errs, fmt.Errorf("resources[%d] (%s): %w", i, r.label(), err))
+		}
+
 		for _, err := range r.validate() {
 			errs = append(errs, fmt.Errorf("resources[%d] (%s): %w", i, r.label(), err))
 		}
 	}
 
 	return errors.Join(errs...)
+}
+
+// EffectiveMode resolves the mode of a resource: the per-resource mode
+// wins, then the rulebook default, then DefaultMode
+func (rb *Rulebook) EffectiveMode(r Resource) string {
+	if r.Mode != "" {
+		return r.Mode
+	}
+
+	if rb.Defaults.Mode != "" {
+		return rb.Defaults.Mode
+	}
+
+	return DefaultMode
+}
+
+func validateMode(field, mode string) error {
+	if mode == "" || oneOf(mode, ModeDryRun, ModeAlert, ModeEnforce) {
+		return nil
+	}
+
+	return fmt.Errorf("%s %q must be %s, %s or %s", field, mode, ModeDryRun, ModeAlert, ModeEnforce)
 }
 
 // WatchPaths returns the sorted, de-duplicated filesystem paths that must
