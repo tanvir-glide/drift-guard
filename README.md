@@ -17,13 +17,17 @@ drift-guard is a lightweight background service that continuously monitors and e
 
 ## How it works
 
-```mermaid
-flowchart LR
-    RB["Rulebook: what should be"] --> DG["drift-guard daemon"]
-    DG -->|"watches and scans"| SRV["The server: what actually is"]
-    SRV -->|"drift detected"| DG
-    DG -->|"alerts or reverts"| SRV
-    DG -->|"logs every action"| AUD["Hash-chained audit log"]
+```text
+  rulebook (what should be)
+            │
+            ▼
+  ┌───────────────────┐   watches + scans   ┌──────────────────────┐
+  │  drift-guard      │ ──────────────────► │  the server          │
+  │  daemon           │ ◄────────────────── │  (what actually is)  │
+  └─────────┬─────────┘  drift detected     └──────────────────────┘
+            │            alerts or reverts (enforce mode)
+            ▼
+  hash-chained audit log
 ```
 
 The drift-guard daemon compares what the server *is* against what the rulebook says it *should be*, continuously. Matching state is left alone; drift is alerted on, or reverted safely in enforce mode. Everything it does is written to an append-only audit log whose entries are hash-chained, so tampering with the history is detectable.
