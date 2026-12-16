@@ -4,7 +4,9 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"time"
 
+	"github.com/tanvir-glide/driftguard/internal/audit"
 	"github.com/tanvir-glide/driftguard/internal/config"
 )
 
@@ -13,35 +15,56 @@ import (
 // asks what changed. All checks happen on one worker goroutine, so a
 // resource is never checked concurrently with itself.
 //
-// For now it only reports drift
+// What happens on drift is decided by the resource's mode:
 //
-//	Reverting arrives with modes and the safety layer, so nothing here changes the system
+//	dry-run  log what would be reverted, touch nothing
+//	alert    log, leave the fix to the operator (default)
+//	enforce  log and revert, through the safety layer
 type Reconciler struct {
 	logger    *slog.Logger
 	resources map[string]Resource
 	order     []string
+	modes     map[string]string
+	interval  time.Duration
+	safety    *Safety
+	auditLog  *audit.Log
 
 	mu      sync.Mutex
 	pending map[string]struct{}
 	queue   chan string
+}
 
-	owners map[string][]string // path -> resource IDs that depend on it
+// Options configures a Reconciler. Zero fields keep the safe default
+type Options struct {
+	// Modes maps resource ID to its effective mode (config.EffectiveMode).
+	// A resource missing from the map runs in alert mode
+	Modes map[string]string
+
+	// Interval is the periodic full scan. It covers state inotify cannot
+	// see (ports, firewall) and missed events. Zero disables it
+	Interval time.Duration
+
+	// Safety gates every revert. Nil means reverts are never rate-limited,
+	// so it should only be nil in tests
+	Safety *Safety
+
+	// AuditLog receives one entry per decision. Nil disables auditing
+	AuditLog *audit.Log
 }
 
 // NewReconciler returns a Reconciler over the given resources
-func NewReconciler(logger *slog.Logger, rb *config.Rulebook, resources []Resource) *Reconciler {
+func NewReconciler(logger *slog.Logger, resources []Resource, opts Options) *Reconciler {
 	r := &Reconciler{
 		logger:    logger,
 		resources: make(map[string]Resource, len(resources)),
+		modes:     opts.Modes,
+		interval:  opts.Interval,
+		safety:    opts.Safety,
+		auditLog:  opts.AuditLog,
 		pending:   make(map[string]struct{}, len(resources)),
 		// pending de-duplicates IDs, so at most len(resources) are queued
 		// and Enqueue never blocks
-		queue:  make(chan string, len(resources)),
-		owners: make(map[string][]string),
-	}
-
-	if rb != nil {
-		r.owners = rb.ResourceIDsByPath()
+		queue: make(chan string, len(resources)),
 	}
 
 	for _, res := range resources {
@@ -50,13 +73,6 @@ func NewReconciler(logger *slog.Logger, rb *config.Rulebook, resources []Resourc
 	}
 
 	return r
-}
-
-// CheckPath enqueues every resource that owns the given path
-func (r *Reconciler) CheckPath(path string) {
-	for _, id := range r.owners[path] {
-		r.Enqueue(id)
-	}
 }
 
 // Enqueue schedules a check of the resource. An ID that is already waiting
@@ -84,12 +100,25 @@ func (r *Reconciler) EnqueueAll() {
 	}
 }
 
-// Run checks queued resources one at a time until ctx is cancelled
+// Run checks queued resources one at a time until ctx is cancelled,
+// rescanning everything every Interval if one is set
 func (r *Reconciler) Run(ctx context.Context) {
+	var tick <-chan time.Time
+
+	if r.interval > 0 {
+		ticker := time.NewTicker(r.interval)
+		defer ticker.Stop()
+
+		tick = ticker.C
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-tick:
+			r.logger.Debug("periodic scan")
+			r.EnqueueAll()
 		case id := <-r.queue:
 			// Clear before checking so a change during the check
 			// schedules another pass
@@ -99,6 +128,27 @@ func (r *Reconciler) Run(ctx context.Context) {
 
 			r.reconcile(r.resources[id])
 		}
+	}
+}
+
+// mode returns the resource's effective mode, alert when unmapped
+func (r *Reconciler) mode(id string) string {
+	if m, ok := r.modes[id]; ok && m != "" {
+		return m
+	}
+
+	return config.DefaultMode
+}
+
+// record writes one audit entry, dropping the error: the audit log must
+// never stop reconciliation, and Open already surfaced setup failures
+func (r *Reconciler) record(e audit.Entry) {
+	if r.auditLog == nil {
+		return
+	}
+
+	if _, err := r.auditLog.Record(e); err != nil {
+		r.logger.Error("audit write failed", "error", err)
 	}
 }
 
@@ -118,9 +168,93 @@ func (r *Reconciler) reconcile(res Resource) {
 		return
 	}
 
-	log.Warn("drift detected",
+	// The reconciler observes the drift here; resources stay clock-free
+	drift.Timestamp = time.Now()
+
+	mode := r.mode(res.ID())
+	log = log.With("mode", mode)
+
+	switch mode {
+	case config.ModeDryRun:
+		log.Warn("drift detected (dry-run, would revert)",
+			"severity", drift.Severity,
+			"current", drift.Current,
+			"desired", drift.Desired,
+		)
+
+		r.record(audit.Entry{
+			Resource: res.ID(), Type: res.Type(), Mode: mode,
+			Severity: drift.Severity, Action: audit.ActionDryRun,
+			Current: drift.Current, Desired: drift.Desired,
+		})
+
+	case config.ModeEnforce:
+		r.enforce(log, res, drift, mode)
+
+	default: // alert
+		log.Warn("drift detected",
+			"severity", drift.Severity,
+			"current", drift.Current,
+			"desired", drift.Desired,
+		)
+
+		r.record(audit.Entry{
+			Resource: res.ID(), Type: res.Type(), Mode: mode,
+			Severity: drift.Severity, Action: audit.ActionAlerted,
+			Current: drift.Current, Desired: drift.Desired,
+		})
+	}
+}
+
+// enforce reverts drift through the safety layer, auditing before and
+// after so a crash mid-revert leaves evidence
+func (r *Reconciler) enforce(log *slog.Logger, res Resource, drift Drift, mode string) {
+	entry := audit.Entry{
+		Resource: res.ID(), Type: res.Type(), Mode: mode,
+		Severity: drift.Severity,
+		Current:  drift.Current, Desired: drift.Desired,
+	}
+
+	if r.safety != nil {
+		if d := r.safety.Decide(res.ID()); !d.Allowed {
+			log.Error("drift detected, revert REFUSED",
+				"reason", d.Reason,
+				"severity", drift.Severity,
+			)
+
+			entry.Action = audit.ActionRefused
+			entry.Detail = d.Reason
+			r.record(entry)
+
+			return
+		}
+	}
+
+	entry.Action = audit.ActionRevertStarted
+	entry.Detail = "before revert"
+	r.record(entry)
+
+	if err := res.Revert(); err != nil {
+		log.Error("revert failed", "error", err)
+
+		entry.Action = audit.ActionRevertFailed
+		entry.Detail = err.Error()
+		r.record(entry)
+
+		return
+	}
+
+	if r.safety != nil {
+		r.safety.RecordRevert(res.ID())
+	}
+
+	log.Info("drift detected, reverted",
 		"severity", drift.Severity,
 		"current", drift.Current,
 		"desired", drift.Desired,
 	)
+
+	entry.Action = audit.ActionReverted
+	entry.Detail = "after revert"
+	r.record(entry)
 }

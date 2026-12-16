@@ -215,3 +215,159 @@ func TestRulebook_WatchPathsAndIndex(t *testing.T) {
 		t.Errorf("ResourceIDsByPath: want %v, got %v", wantIndex, got)
 	}
 }
+
+func TestParse_Modes(t *testing.T) {
+	tests := []struct {
+		name    string
+		yaml    string
+		wantErr string
+	}{
+		{
+			name: "1.1 with defaults and per-resource modes",
+			yaml: `version: "1.1"
+defaults:
+  mode: alert
+resources:
+  - type: port
+    id: p1
+    mode: enforce
+    port: 22
+    protocol: tcp
+    desired_state: listening
+`,
+		},
+		{
+			name: "1.0 without modes still parses",
+			yaml: `version: "1.0"
+resources:
+  - type: port
+    id: p1
+    port: 22
+    protocol: tcp
+    desired_state: listening
+`,
+		},
+		{
+			name:    "1.0 rejects defaults.mode",
+			wantErr: `defaults.mode requires version "1.1"`,
+			yaml: `version: "1.0"
+defaults:
+  mode: enforce
+resources:
+  - type: port
+    id: p1
+    port: 22
+    protocol: tcp
+    desired_state: listening
+`,
+		},
+		{
+			name:    "1.0 rejects per-resource mode",
+			wantErr: `mode requires version "1.1"`,
+			yaml: `version: "1.0"
+resources:
+  - type: port
+    id: p1
+    mode: enforce
+    port: 22
+    protocol: tcp
+    desired_state: listening
+`,
+		},
+		{
+			name:    "unknown mode",
+			wantErr: `mode "green" must be dry-run, alert or enforce`,
+			yaml: `version: "1.1"
+resources:
+  - type: port
+    id: p1
+    mode: green
+    port: 22
+    protocol: tcp
+    desired_state: listening
+`,
+		},
+		{
+			name:    "unknown default mode",
+			wantErr: `defaults.mode "yes" must be dry-run, alert or enforce`,
+			yaml: `version: "1.1"
+defaults:
+  mode: yes
+resources:
+  - type: port
+    id: p1
+    port: 22
+    protocol: tcp
+    desired_state: listening
+`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rb, err := Parse([]byte(tt.yaml))
+
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+
+			want := DefaultMode
+			if rb.Resources[0].Mode != "" {
+				want = rb.Resources[0].Mode
+			} else if rb.Defaults.Mode != "" {
+				want = rb.Defaults.Mode
+			}
+
+			if got := rb.EffectiveMode(rb.Resources[0]); got != want {
+				t.Errorf("EffectiveMode = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestRulebook_EffectiveMode(t *testing.T) {
+	rb := &Rulebook{
+		Version:  SupportedVersion11,
+		Defaults: Defaults{Mode: ModeAlert},
+		Resources: []Resource{
+			{Type: TypePort, ID: "override", Mode: ModeEnforce},
+			{Type: TypePort, ID: "inherited"},
+		},
+	}
+
+	tests := []struct {
+		id   string
+		want string
+	}{
+		{"override", ModeEnforce},
+		{"inherited", ModeAlert},
+	}
+
+	for _, tt := range tests {
+		var r Resource
+
+		for _, res := range rb.Resources {
+			if res.ID == tt.id {
+				r = res
+			}
+		}
+
+		if got := rb.EffectiveMode(r); got != tt.want {
+			t.Errorf("%s: EffectiveMode = %q, want %q", tt.id, got, tt.want)
+		}
+	}
+
+	// No defaults anywhere: the safe mode wins
+	empty := &Rulebook{Version: SupportedVersion11, Resources: []Resource{{Type: TypePort, ID: "p"}}}
+	if got := empty.EffectiveMode(empty.Resources[0]); got != DefaultMode {
+		t.Errorf("EffectiveMode = %q, want default %q", got, DefaultMode)
+	}
+}
