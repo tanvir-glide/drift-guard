@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tanvir-glide/driftguard/internal/config"
+	"github.com/tanvir-glide/drift-guard/internal/config"
 )
 
 func testSafety(cfg SafetyConfig) *Safety {

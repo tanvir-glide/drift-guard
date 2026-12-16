@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tanvir-glide/driftguard/internal/audit"
-	"github.com/tanvir-glide/driftguard/internal/config"
+	"github.com/tanvir-glide/drift-guard/internal/audit"
+	"github.com/tanvir-glide/drift-guard/internal/config"
 )
 
 // Reconciler checks resources against their desired state. It is

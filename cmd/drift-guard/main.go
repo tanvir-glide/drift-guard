@@ -10,11 +10,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tanvir-glide/driftguard/internal/audit"
-	"github.com/tanvir-glide/driftguard/internal/config"
-	"github.com/tanvir-glide/driftguard/internal/engine"
-	"github.com/tanvir-glide/driftguard/internal/monitor"
-	"github.com/tanvir-glide/driftguard/internal/resources"
+	"github.com/tanvir-glide/drift-guard/internal/audit"
+	"github.com/tanvir-glide/drift-guard/internal/config"
+	"github.com/tanvir-glide/drift-guard/internal/engine"
+	"github.com/tanvir-glide/drift-guard/internal/monitor"
+	"github.com/tanvir-glide/drift-guard/internal/resources"
 )
 
 const version = "0.4.0-m4"
@@ -34,7 +34,7 @@ func run() int {
 	flag.Parse()
 
 	if *showVersion {
-		fmt.Println("DriftGuard", version)
+		fmt.Println("drift-guard", version)
 
 		return 0
 	}

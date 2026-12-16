@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tanvir-glide/driftguard/internal/config"
-	"github.com/tanvir-glide/driftguard/internal/engine"
+	"github.com/tanvir-glide/drift-guard/internal/config"
+	"github.com/tanvir-glide/drift-guard/internal/engine"
 )
 
 // tcpListenState is the /proc/net/tcp state code for LISTEN.
@@ -17,7 +17,7 @@ const tcpListenState = "0A"
 
 // Port guards the listening state of a TCP or UDP port by reading
 // /proc/net. Automatic reversion is deliberately not supported: starting
-// or stopping the process behind a port is a policy decision DriftGuard
+// or stopping the process behind a port is a policy decision drift-guard
 // cannot make from a port number alone.
 type Port struct {
 	id       string
@@ -68,7 +68,7 @@ func (p *Port) Check() (engine.Drift, error) {
 }
 
 // Revert is not supported. Port state is controlled by whichever service
-// (or attacker) opened or closed it, and DriftGuard cannot safely decide
+// (or attacker) opened or closed it, and drift-guard cannot safely decide
 // which service to start or kill from a port number alone.
 func (p *Port) Revert() error {
 	return fmt.Errorf(

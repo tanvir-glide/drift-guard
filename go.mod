@@ -1,4 +1,4 @@
-module github.com/tanvir-glide/driftguard
+module github.com/tanvir-glide/drift-guard
 
 go 1.27.2
 

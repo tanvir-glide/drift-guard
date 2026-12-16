@@ -11,7 +11,7 @@ resources:
   # 00-baseline.conf drop-in. Point the check at the drop-in, not the main
   # sshd_config: sshd processes Include'd drop-ins first and the first
   # occurrence of a keyword wins, so this file decides the effective
-  # values. DriftGuard parses exactly this one file and does not follow
+  # values. drift-guard parses exactly this one file and does not follow
   # Include directives.
   - type: "ssh_config"
     id: "ssh_baseline"

@@ -1,5 +1,5 @@
 // Package audit writes the append-only audit log: one JSON object per
-// line, describing every decision DriftGuard makes and action it takes.
+// line, describing every decision drift-guard makes and action it takes.
 //
 // Entries are hash-chained: each entry records the hash of the previous
 // one, so silently editing or deleting a line is detectable with Verify.

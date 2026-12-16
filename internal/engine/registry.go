@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tanvir-glide/driftguard/internal/config"
+	"github.com/tanvir-glide/drift-guard/internal/config"
 )
 
 // Factory builds a Resource from a validated rulebook entry

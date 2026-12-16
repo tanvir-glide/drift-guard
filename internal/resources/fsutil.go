@@ -25,7 +25,7 @@ func WriteFileAtomic(path string, data []byte) (err error) {
 
 	dir := filepath.Dir(resolved)
 
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(resolved)+".driftguard-*")
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(resolved)+".drift-guard-*")
 	if err != nil {
 		return fmt.Errorf("create temp file in %s: %w", dir, err)
 	}

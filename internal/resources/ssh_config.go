@@ -7,8 +7,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/tanvir-glide/driftguard/internal/config"
-	"github.com/tanvir-glide/driftguard/internal/engine"
+	"github.com/tanvir-glide/drift-guard/internal/config"
+	"github.com/tanvir-glide/drift-guard/internal/engine"
 )
 
 // SSHConfig guards parameters in an sshd_config file.

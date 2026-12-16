@@ -1,4 +1,4 @@
-// Package config parses and validates DriftGuard rulebooks
+// Package config parses and validates drift-guard rulebooks
 package config
 
 import (

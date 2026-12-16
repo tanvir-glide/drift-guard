@@ -40,7 +40,7 @@ jobs:
               run: go test -v -race ./...
 
             - name: Build Binary
-              run: go build -v -o driftguard ./cmd/driftguard
+              run: go build -v -o drift-guard ./cmd/drift-guard
 
     release:
         name: Release
@@ -66,8 +66,8 @@ jobs:
             - name: Cross-Compile Binaries
               run: |
                   mkdir dist
-                  GOOS=linux GOARCH=amd64 go build -ldflags "-s -w" -o dist/driftguard-linux-amd64 ./cmd/driftguard
-                  GOOS=linux GOARCH=arm64 go build -ldflags "-s -w" -o dist/driftguard-linux-arm64 ./cmd/driftguard
+                  GOOS=linux GOARCH=amd64 go build -ldflags "-s -w" -o dist/drift-guard-linux-amd64 ./cmd/drift-guard
+                  GOOS=linux GOARCH=arm64 go build -ldflags "-s -w" -o dist/drift-guard-linux-arm64 ./cmd/drift-guard
 
             - name: Create GitHub Release
               env:
@@ -80,5 +80,5 @@ jobs:
                     extra="--prerelease"
                   fi
                   gh release create "$tag" dist/* \
-                    --title "DriftGuard $tag" \
+                    --title "drift-guard $tag" \
                     --generate-notes $extra

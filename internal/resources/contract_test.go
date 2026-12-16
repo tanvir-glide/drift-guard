@@ -3,7 +3,7 @@ package resources
 import (
 	"testing"
 
-	"github.com/tanvir-glide/driftguard/internal/engine"
+	"github.com/tanvir-glide/drift-guard/internal/engine"
 )
 
 // testResourceContract holds every engine.Resource to the same rules.

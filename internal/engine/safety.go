@@ -13,7 +13,7 @@ import (
 //   - a per-resource rate limit: no more than MaxRevertsPerWindow reverts
 //     per Window
 //   - a circuit breaker per resource: if a resource keeps drifting again
-//     right after being reverted, something is fighting DriftGuard
+//     right after being reverted, something is fighting drift-guard
 //     (another tool, an admin, an attacker). After FightThreshold such
 //     fights the breaker opens and the resource stays in alert-only until
 //     the daemon is restarted. A human decides, not a loop

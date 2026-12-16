@@ -1,10 +1,10 @@
-# DriftGuard [WIP]
+# drift-guard [WIP]
 
-DriftGuard is a lightweight background service that continuously monitors and enforces server configurations. It compares critical server state (SSH settings, listening ports, firewall rules) against a declarative baseline, and automatically reverts unauthorized changes.
+drift-guard is a lightweight background service that continuously monitors and enforces server configurations. It compares critical server state (SSH settings, listening ports, firewall rules) against a declarative baseline, and automatically reverts unauthorized changes.
 
 ## Status
 
-**Goal 4 of 8 (M4) is complete.** DriftGuard parses and validates a rulebook, checks `ssh_config`, `port` and `firewall` resources at startup, on file changes and on a periodic timer, and reacts to drift according to each resource's `mode` — including automatic reversion through a rate-limited, circuit-broken safety layer. Every decision is written to a hash-chained audit log.
+**Goal 4 of 8 (M4) is complete.** drift-guard parses and validates a rulebook, checks `ssh_config`, `port` and `firewall` resources at startup, on file changes and on a periodic timer, and reacts to drift according to each resource's `mode` — including automatic reversion through a rate-limited, circuit-broken safety layer. Every decision is written to a hash-chained audit log.
 
 - [x] Daemon structure, rulebook parsing, file monitoring
 - [x] SSH config checking and reversion; resource registry; reconciler
@@ -15,19 +15,32 @@ DriftGuard is a lightweight background service that continuously monitors and en
 - [ ] SIGHUP reload, `scan` report, approved-change windows, revert history
 - [ ] Alerting, Prometheus metrics, self-protection
 
+## How it works
+
+```mermaid
+flowchart LR
+    RB["Rulebook<br/>what should be"] --> DG["drift-guard daemon"]
+    DG -->|"watches and scans"| SRV["The server<br/>what actually is"]
+    SRV -->|"drift detected"| DG
+    DG -->|"alerts or reverts"| SRV
+    DG -->|"logs every action"| AUD["Hash-chained audit log"]
+```
+
+drift-guard compares what the server *is* against what the rulebook says it *should be*, continuously. Matching state is left alone; drift is alerted on, or reverted safely in enforce mode. Everything it does is written to an append-only audit log whose entries are hash-chained, so tampering with the history is detectable.
+
 ## Quick start
 
 Requires the Go version in `go.mod`.
 
 ```sh
 go mod tidy
-go build -o driftguard ./cmd/driftguard
+go build -o drift-guard ./cmd/drift-guard
 
 # Validate a rulebook and exit
-./driftguard -check -config configs/example.yaml
+./drift-guard -check -config configs/example.yaml
 
 # Run the daemon: detect drift, alert, and audit — but touch nothing
-sudo ./driftguard -config configs/example.yaml
+sudo ./drift-guard -config configs/example.yaml
 ```
 
 ### Modes
@@ -45,7 +58,7 @@ Every resource has a `mode`, set rulebook-wide under `defaults.mode` and overrid
 Every `enforce` revert passes through two protections (see `internal/engine/safety.go`):
 
 - **Rate limit** — no more than 3 reverts per resource per 5 minutes.
-- **Circuit breaker** — if a resource drifts again right after being reverted 3 times in a row, something is fighting DriftGuard. The breaker opens, automatic reverts stop for that resource until restart, and the refusal is logged loudly and audited.
+- **Circuit breaker** — if a resource drifts again right after being reverted 3 times in a row, something is fighting drift-guard. The breaker opens, automatic reverts stop for that resource until restart, and the refusal is logged loudly and audited.
 
 Reverts are minimal and idempotent, and file writes are atomic (temp file, fsync, rename, permissions preserved).
 
@@ -95,7 +108,7 @@ resources:
         action: "ACCEPT"
 ```
 
-Version `1.0` rulebooks keep working; they reject `mode` fields so the schema bump cannot happen silently. Port state is never reverted automatically (starting or stopping the process behind a port is not DriftGuard's call); firewall and ssh_config reverts only happen with an explicit `mode: enforce`.
+Version `1.0` rulebooks keep working; they reject `mode` fields so the schema bump cannot happen silently. Port state is never reverted automatically (starting or stopping the process behind a port is not drift-guard's call); firewall and ssh_config reverts only happen with an explicit `mode: enforce`.
 
 ### Audit log
 
@@ -111,7 +124,7 @@ Entries are hash-chained (each carries the previous entry's hash), so edits and 
 
 ```
 .
-├── cmd/driftguard/main.go
+├── cmd/drift-guard/main.go
 ├── configs/example.yaml                    # Example rulebook
 ├── internal
 │   ├── audit                               # Append-only, hash-chained audit log

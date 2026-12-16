@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tanvir-glide/driftguard/internal/config"
-	"github.com/tanvir-glide/driftguard/internal/engine"
+	"github.com/tanvir-glide/drift-guard/internal/config"
+	"github.com/tanvir-glide/drift-guard/internal/engine"
 )
 
 // firewallFake is an in-memory iptables. present tracks which rules exist;

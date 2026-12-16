@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tanvir-glide/driftguard/internal/audit"
-	"github.com/tanvir-glide/driftguard/internal/config"
+	"github.com/tanvir-glide/drift-guard/internal/audit"
+	"github.com/tanvir-glide/drift-guard/internal/config"
 )
 
 // syncBuffer lets the test read logs while the worker writes them
