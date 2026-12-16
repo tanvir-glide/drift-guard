@@ -1,33 +1,68 @@
 version: "1.1"
 
+# Posture: alert everywhere. Flip a resource to enforce only after its
+# baseline has been proven to match the host; a wrong baseline in enforce
+# mode rewrites correct state into wrong state.
 defaults:
-  mode: alert                                           # alert | dry-run | enforce; per-resource mode overrides this
+  mode: alert
 
 resources:
+  # SSH hardening, mirroring the ansible-linux-baseline role's
+  # 00-baseline.conf drop-in. Point the check at the drop-in, not the main
+  # sshd_config: sshd processes Include'd drop-ins first and the first
+  # occurrence of a keyword wins, so this file decides the effective
+  # values. DriftGuard parses exactly this one file and does not follow
+  # Include directives.
   - type: "ssh_config"
-    id: "sshd_config"
-    path: "/etc/ssh/sshd_config"
-    # mode: enforce                                     # uncomment to let DriftGuard rewrite drifted parameters
+    id: "ssh_baseline"
+    path: "/etc/ssh/sshd_config.d/00-baseline.conf"
+    # mode: enforce        # rewrites drifted parameters back in place
     checks:
+      - parameter: "Port"
+        desired: "2222"
       - parameter: "PermitRootLogin"
         desired: "no"
       - parameter: "PasswordAuthentication"
         desired: "no"
+      - parameter: "PubkeyAuthentication"
+        desired: "yes"
+      - parameter: "KbdInteractiveAuthentication"
+        desired: "no"
+      - parameter: "AllowTcpForwarding"
+        desired: "no"
+      - parameter: "AllowAgentForwarding"
+        desired: "no"
+      - parameter: "X11Forwarding"
+        desired: "no"
+      - parameter: "MaxAuthTries"
+        desired: "3"
+      - parameter: "MaxSessions"
+        desired: "2"
+      - parameter: "ClientAliveCountMax"
+        desired: "2"
+      - parameter: "TCPKeepAlive"
+        desired: "no"
+      - parameter: "LogLevel"
+        desired: "VERBOSE"
+      # Conditional in the Ansible role (only when a banner is enabled):
+      # - parameter: "Banner"
+      #   desired: "/etc/ssh/sshd_banner"
 
+  # The port resource reads /proc/net, so it sees the effective listener
+  # regardless of how sshd is configured
   - type: "port"
     id: "ssh_port"
-    port: 22
+    port: 2222
     protocol: "tcp"
     desired_state: "listening"
 
-  - type: "firewall"
-    id: "iptables_rules"
-    backend: "iptables"
-    # Auto-appending firewall rules can lock you out: opt in to enforce
-    # only once the rulebook is proven in alert mode
-    # mode: enforce
-    rules:
-      - chain: "INPUT"
-        protocol: "tcp"
-        port: 22
-        action: "ACCEPT"
+  # No firewall resource here on purpose. This host's rules live in
+  # UFW/firewalld/nftables (and tailscale0 is trusted), not in raw
+  # iptables: the INPUT chain is policy ACCEPT with no SSH rule, so an
+  # iptables baseline would report permanent, meaningless drift. Adopt a
+  # firewall resource only on hosts that actually run an iptables
+  # baseline (default-DROP policy plus explicit ACCEPT rules).
+  #
+  # Coming with M6, for the rest of the Ansible baseline:
+  #   sysctl           guard /etc/sysctl.d/99-custom.conf values
+  #   file_permissions guard /etc/crontab at 0600 root:root
