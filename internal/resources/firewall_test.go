@@ -53,14 +53,9 @@ func (f *firewallFake) Run(name string, args ...string) (int, []byte, error) {
 func newFirewallForTest(t *testing.T, fake *firewallFake, rules ...config.FirewallRule) *Firewall {
 	t.Helper()
 
-	fw, err := newFirewall(config.Resource{
+	return newFirewall(config.Resource{
 		Type: config.TypeFirewall, ID: "fw", Backend: "iptables", Rules: rules,
 	}, fake)
-	if err != nil {
-		t.Fatalf("newFirewall: %v", err)
-	}
-
-	return fw
 }
 
 var (

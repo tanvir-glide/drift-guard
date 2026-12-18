@@ -54,15 +54,15 @@ type Firewall struct {
 // the real iptables binary. Backend and rule constraints are enforced by
 // config.Resource.validateFirewall, the single validation layer
 func NewFirewall(r config.Resource) (engine.Resource, error) {
-	return newFirewall(r, execRunner{})
+	return newFirewall(r, execRunner{}), nil
 }
 
-func newFirewall(r config.Resource, runner commandRunner) (*Firewall, error) {
+func newFirewall(r config.Resource, runner commandRunner) *Firewall {
 	return &Firewall{
 		id:     r.ID,
 		rules:  r.Rules,
 		runner: runner,
-	}, nil
+	}
 }
 
 // ID returns the rulebook identifier.

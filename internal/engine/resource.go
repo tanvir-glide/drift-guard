@@ -26,16 +26,16 @@ type Resource interface {
 	Type() string
 }
 
-// Drift describes a deviation from the desired state.
+// Drift describes a deviation from the desired state
 type Drift struct {
 	Resource  string
-	Current   interface{}
-	Desired   interface{}
-	Severity  string // CRITICAL, HIGH, MEDIUM
+	Current   any
+	Desired   any
+	Severity  string
 	Timestamp time.Time
 }
 
-// Drifted reports whether d describes a real deviation
+// Drifted reports whether d describes a real deviation.
 // Check returns the zero Drift when current state matches desired state
 func (d Drift) Drifted() bool {
 	return d.Resource != ""
